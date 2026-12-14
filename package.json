@@ -1,6 +1,6 @@
 {
   "name": "@kubohiroya/turbowarp-local-preview",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Shared local preview primitives for TurboWarp-related development tools.",
   "author": {
     "name": "Hiroya Kubo",
