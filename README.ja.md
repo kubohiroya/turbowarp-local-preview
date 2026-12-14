@@ -12,7 +12,7 @@ TurboWarp 関連の開発ツールで共有するローカルプレビュー基�
 
 ## 機能
 
-- debounce、retry、stability timeout、直列 publication、重複抑制を備えた単一ファイル watcher。
+- debounce、retry、stability timeout、直列 publication、重複抑制を備えた単一ファイル watcher。macOS の fs.watch は負荷の高いときに変更を取りこぼすことがあるため、`pollIntervalMs`（既定 1000 ms、0 で無効）ごとにファイルのサイズ・更新時刻・inode も比べる。
 - bearer 認証、JSON route helper、イベント保持、Server-Sent Events 配信、lifecycle snapshot を備えた loopback preview host。
   route は Web `Response` を返すこともでき、その body はバッファリングせずにストリーミング配信します（クライアント切断時は元のストリームを cancel し、ストリームのエラー時はレスポンスを中断します）。
 - 認証付き loopback preview URL のみを受け付ける browser launcher。

@@ -4,13 +4,17 @@ import {tmpdir} from 'node:os';
 import {afterEach, describe, expect, it} from 'vitest';
 import {createStableSourceWatcher, type StableSourceWatcher} from '../src/watcher.js';
 
+// macOS delivers fs.watch events through FSEvents, which can lag by several seconds on a busy
+// machine. Wait for the outcome rather than for a fixed time; the deadline only bounds a hang.
+const waitTimeoutMs = 15_000;
+
 const watchers: StableSourceWatcher[] = [];
 
 afterEach(async () => {
   await Promise.all(watchers.splice(0).map((watcher) => watcher.close()));
 });
 
-describe('createStableSourceWatcher', () => {
+describe('createStableSourceWatcher', {timeout: 3 * waitTimeoutMs}, () => {
   it('publishes immediately when requested', async () => {
     const projectRoot = await mkdtemp(join(tmpdir(), 'tlp-watcher-'));
     const sourcePath = 'source.txt';
@@ -128,7 +132,7 @@ describe('createStableSourceWatcher', () => {
 });
 
 async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + 2_000;
+  const deadline = Date.now() + waitTimeoutMs;
   while (!predicate()) {
     if (Date.now() > deadline) {
       throw new Error('Timed out waiting for condition');

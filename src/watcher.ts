@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {watch, type FSWatcher} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+import {readFile, stat} from 'node:fs/promises';
 import {basename, dirname, resolve} from 'node:path';
 import type {Awaitable, Publication} from './types.js';
 
@@ -15,6 +15,12 @@ export interface StableSourceWatcherOptions<TRaw = string, TParsed = TRaw, TSumm
   readonly quietWindowMs?: number;
   readonly retryIntervalMs?: number;
   readonly stabilityTimeoutMs?: number;
+  /**
+   * How often to compare the file's size, modification time and inode, in case fs.watch drops a
+   * change. macOS delivers fs.watch events through FSEvents, which loses some on a busy machine.
+   * 0 turns the check off.
+   */
+  readonly pollIntervalMs?: number;
 }
 
 export interface StableSourceWatcher {
@@ -27,6 +33,7 @@ export interface StableSourceWatcher {
 const defaultQuietWindowMs = 100;
 const defaultRetryIntervalMs = 50;
 const defaultStabilityTimeoutMs = 2_000;
+const defaultPollIntervalMs = 1_000;
 
 export function createStableSourceWatcher<TRaw = string, TParsed = TRaw, TSummary = unknown>(
   options: StableSourceWatcherOptions<TRaw, TParsed, TSummary>
@@ -41,6 +48,8 @@ class NodeStableSourceWatcher<TRaw, TParsed, TSummary> implements StableSourceWa
   #quietTimer: NodeJS.Timeout | undefined;
   #retryTimer: NodeJS.Timeout | undefined;
   #watchRetryTimer: NodeJS.Timeout | undefined;
+  #pollTimer: NodeJS.Timeout | undefined;
+  #lastSignature: string | undefined;
   #closed = false;
   #publishing: Promise<void> = Promise.resolve();
   #lastHash: string | undefined;
@@ -57,6 +66,7 @@ class NodeStableSourceWatcher<TRaw, TParsed, TSummary> implements StableSourceWa
   readonly #quietWindowMs: number;
   readonly #retryIntervalMs: number;
   readonly #stabilityTimeoutMs: number;
+  readonly #pollIntervalMs: number;
 
   constructor(options: StableSourceWatcherOptions<TRaw, TParsed, TSummary>) {
     this.sourcePath = resolve(options.projectRoot, options.sourcePath);
@@ -71,6 +81,7 @@ class NodeStableSourceWatcher<TRaw, TParsed, TSummary> implements StableSourceWa
     this.#quietWindowMs = options.quietWindowMs ?? defaultQuietWindowMs;
     this.#retryIntervalMs = options.retryIntervalMs ?? defaultRetryIntervalMs;
     this.#stabilityTimeoutMs = options.stabilityTimeoutMs ?? defaultStabilityTimeoutMs;
+    this.#pollIntervalMs = options.pollIntervalMs ?? defaultPollIntervalMs;
   }
 
   start(): void {
@@ -80,6 +91,7 @@ class NodeStableSourceWatcher<TRaw, TParsed, TSummary> implements StableSourceWa
 
     this.#openWatcher();
     this.#schedulePublication();
+    void this.#poll();
   }
 
   async publishNow(): Promise<void> {
@@ -105,6 +117,10 @@ class NodeStableSourceWatcher<TRaw, TParsed, TSummary> implements StableSourceWa
       clearTimeout(this.#watchRetryTimer);
       this.#watchRetryTimer = undefined;
     }
+    if (this.#pollTimer) {
+      clearTimeout(this.#pollTimer);
+      this.#pollTimer = undefined;
+    }
     this.#watcher?.close();
     this.#watcher = undefined;
     await this.#publishing;
@@ -127,6 +143,25 @@ class NodeStableSourceWatcher<TRaw, TParsed, TSummary> implements StableSourceWa
       void this.#reportError(error);
       this.#scheduleWatchRetry();
     }
+  }
+
+  /** Schedules a publication when the file's signature changed since the last poll. */
+  async #poll(): Promise<void> {
+    if (this.#closed || this.#pollIntervalMs <= 0) {
+      return;
+    }
+    const signature = await fileSignature(this.#absolutePath);
+    if (this.#closed) {
+      return;
+    }
+    if (this.#lastSignature !== undefined && signature !== this.#lastSignature) {
+      this.#schedulePublication();
+    }
+    this.#lastSignature = signature;
+    this.#pollTimer = setTimeout(() => {
+      this.#pollTimer = undefined;
+      void this.#poll();
+    }, this.#pollIntervalMs);
   }
 
   #schedulePublication(delayMs = this.#quietWindowMs): void {
@@ -211,6 +246,15 @@ class NodeStableSourceWatcher<TRaw, TParsed, TSummary> implements StableSourceWa
 
 async function defaultLoadSource(absolutePath: string): Promise<string> {
   return readFile(absolutePath, 'utf8');
+}
+
+async function fileSignature(absolutePath: string): Promise<string> {
+  try {
+    const stats = await stat(absolutePath, {bigint: true});
+    return `${stats.ino}:${stats.size}:${stats.mtimeNs}`;
+  } catch {
+    return 'missing';
+  }
 }
 
 function contentHash(value: unknown): string {
