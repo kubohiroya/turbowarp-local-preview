@@ -43,7 +43,7 @@
   },
   "packageManager": "pnpm@11.28.8",
   "engines": {
-    "node": ">=24"
+    "node": "^22.18.0 || >=24"
   },
   "scripts": {
     "dev": "tsc -p tsconfig.build.json --watch",
